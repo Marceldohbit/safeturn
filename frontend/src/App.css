@@ -1,0 +1,48 @@
+@keyframes pulseGlow {
+	0%,
+	100% {
+		box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.25);
+	}
+
+	50% {
+		box-shadow: 0 0 0 12px rgba(34, 197, 94, 0);
+	}
+}
+
+@keyframes slideUpFade {
+	from {
+		opacity: 0;
+		transform: translateY(14px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+.safe-turn-shell {
+	min-height: 100vh;
+}
+
+.safe-turn-card {
+	animation: slideUpFade 420ms ease-out both;
+}
+
+.safe-turn-glow-green {
+	animation: pulseGlow 2.2s ease-in-out infinite;
+}
+
+.safe-turn-scrollbar::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+
+.safe-turn-scrollbar::-webkit-scrollbar-thumb {
+	border-radius: 9999px;
+	background: rgba(148, 163, 184, 0.32);
+}
+
+.safe-turn-scrollbar::-webkit-scrollbar-track {
+	background: rgba(15, 23, 42, 0.2);
+}
