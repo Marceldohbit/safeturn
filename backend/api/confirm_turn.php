@@ -18,7 +18,7 @@ try {
     }
 
     $pdo = safeTurnDatabase();
-    $select = $pdo->prepare('SELECT id, bed_number, patient_name, risk_level, last_turn_time, next_turn_due FROM patients WHERE id = :id LIMIT 1');
+    $select = $pdo->prepare('SELECT id, bed_number, patient_name, risk_level, custom_turn_interval_minutes, last_turn_time, next_turn_due FROM patients WHERE id = :id LIMIT 1');
     $select->execute(['id' => $patientId]);
     $patient = $select->fetch();
 
@@ -27,7 +27,8 @@ try {
     }
 
     $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
-    $nextTurnDue = $now->modify('+' . safeTurnRiskInterval((string) $patient['risk_level']) . ' minutes');
+    $turnIntervalMinutes = safeTurnPatientInterval($patient);
+    $nextTurnDue = $now->modify('+' . $turnIntervalMinutes . ' minutes');
     $update = $pdo->prepare('UPDATE patients SET last_turn_time = :last_turn_time, next_turn_due = :next_turn_due WHERE id = :id');
     $update->execute([
         'last_turn_time' => $now->format('Y-m-d H:i:s'),

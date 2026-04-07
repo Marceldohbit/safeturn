@@ -1,424 +1,80 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-
-const DEFAULT_API_BASE_URL =
-  typeof window !== 'undefined' && (window.location.port === '5173' || window.location.port === '4173')
-    ? '/backend/api'
-    : `${window.location.origin}/safeturn/backend/api`
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? DEFAULT_API_BASE_URL).replace(/\/$/, '')
-const POLL_INTERVAL_MS = 30_000
-const GREEN_THRESHOLD_MINUTES = 15
-
-const STATUS_STYLES = {
-  green: {
-    label: 'Recently turned',
-    accent: 'border-[#22c55e]/70 bg-[#22c55e]/12 text-[#dcfce7]',
-    chip: 'bg-[#22c55e] text-slate-950',
-    ring: 'ring-[#22c55e]/35',
-    bar: 'bg-[#22c55e]',
-  },
-  yellow: {
-    label: 'Due soon',
-    accent: 'border-[#f59e0b]/70 bg-[#f59e0b]/12 text-[#ffedd5]',
-    chip: 'bg-[#f59e0b] text-slate-950',
-    ring: 'ring-[#f59e0b]/35',
-    bar: 'bg-[#f59e0b]',
-  },
-  red: {
-    label: 'Overdue',
-    accent: 'border-[#ef4444]/80 bg-[#ef4444]/12 text-[#fee2e2]',
-    chip: 'bg-[#ef4444] text-white',
-    ring: 'ring-[#ef4444]/45',
-    bar: 'bg-[#ef4444]',
-  },
-}
-
-const RISK_INTERVAL_MINUTES = {
-  High: 120,
-  Medium: 180,
-  Low: 240,
-}
-
-function formatClock(timestamp) {
-  if (!timestamp) return '--'
-
-  return new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    month: 'short',
-    day: '2-digit',
-  }).format(new Date(timestamp))
-}
-
-function formatDurationFromSeconds(totalSeconds) {
-  if (totalSeconds === null || Number.isNaN(totalSeconds)) return '--:--'
-
-  const safeSeconds = Math.max(0, totalSeconds)
-  const minutes = Math.floor(safeSeconds / 60)
-  const seconds = safeSeconds % 60
-
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-}
-
-function getPatientState(patient, nowMs) {
-  const nextTurnDueMs = patient.next_turn_due ? new Date(patient.next_turn_due).getTime() : null
-
-  if (nextTurnDueMs === null || Number.isNaN(nextTurnDueMs)) {
-    return {
-      ...patient,
-      status: 'green',
-      statusLabel: STATUS_STYLES.green.label,
-      timeRemainingSeconds: null,
-      timeRemainingLabel: '--:--',
-      minutesRemaining: null,
-      isOverdue: false,
-      overdueBySeconds: 0,
-    }
-  }
-
-  const secondsRemaining = Math.round((nextTurnDueMs - nowMs) / 1000)
-  const minutesRemaining = Math.ceil(secondsRemaining / 60)
-  const isOverdue = secondsRemaining <= 0
-  const status = isOverdue ? 'red' : secondsRemaining <= GREEN_THRESHOLD_MINUTES * 60 ? 'yellow' : 'green'
-
-  return {
-    ...patient,
-    status,
-    statusLabel: STATUS_STYLES[status].label,
-    timeRemainingSeconds: secondsRemaining,
-    timeRemainingLabel: isOverdue ? `Overdue by ${formatDurationFromSeconds(Math.abs(secondsRemaining))}` : formatDurationFromSeconds(secondsRemaining),
-    minutesRemaining: isOverdue ? 0 : minutesRemaining,
-    isOverdue,
-    overdueBySeconds: isOverdue ? Math.abs(secondsRemaining) : 0,
-  }
-}
-
-function getRiskIntervalMinutes(riskLevel) {
-  return RISK_INTERVAL_MINUTES[riskLevel] ?? 180
-}
+import React, { useEffect, useState } from 'react';
+import Auth from './components/Auth';
+import AdminDashboard from './components/AdminDashboard';
+import PatientDashboard from './components/PatientDashboard';
+import PatientRegistration from './components/PatientRegistration';
 
 export default function App() {
-  const [patients, setPatients] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [lastUpdated, setLastUpdated] = useState(null)
-  const [clock, setClock] = useState(Date.now())
-  const [savingId, setSavingId] = useState(null)
-  const [notice, setNotice] = useState(null)
-  const previousStatusRef = useRef(new Map())
-  const alertQueueRef = useRef(new Set())
+  const [authToken, setAuthToken] = useState(null);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [showRegisterPatient, setShowRegisterPatient] = useState(false);
 
   useEffect(() => {
-    const interval = window.setInterval(() => setClock(Date.now()), 1000)
-    return () => window.clearInterval(interval)
-  }, [])
+    const token = localStorage.getItem('authToken');
+    const user = localStorage.getItem('user');
 
-  useEffect(() => {
-    const clearNotice = notice
-      ? window.setTimeout(() => setNotice(null), 3500)
-      : null
-
-    return () => {
-      if (clearNotice) {
-        window.clearTimeout(clearNotice)
-      }
-    }
-  }, [notice])
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function loadPatients() {
+    if (token && user) {
       try {
-        if (!cancelled) {
-          setError('')
-        }
-
-        const response = await fetch(`${API_BASE_URL}/patients.php`, {
-          headers: { Accept: 'application/json' },
-        })
-        const payload = await response.json()
-
-        if (!response.ok || !payload.ok) {
-          throw new Error(payload.message || 'Unable to load the ward dashboard.')
-        }
-
-        if (cancelled) return
-
-        setPatients(payload.data ?? [])
-        setLastUpdated(payload.generated_at ?? new Date().toISOString())
-        setLoading(false)
-      } catch (fetchError) {
-        if (cancelled) return
-
-        setLoading(false)
-        setError(fetchError instanceof Error ? fetchError.message : 'Unable to load the ward dashboard.')
+        setAuthToken(token);
+        setCurrentUser(JSON.parse(user));
+      } catch (error) {
+        console.error('Failed to parse stored user', error);
+        localStorage.removeItem('authToken');
+        localStorage.removeItem('user');
       }
     }
 
-    loadPatients()
-    const poller = window.setInterval(loadPatients, POLL_INTERVAL_MS)
+    setLoading(false);
+  }, []);
 
-    return () => {
-      cancelled = true
-      window.clearInterval(poller)
-    }
-  }, [])
+  const handleLoginSuccess = (user, token) => {
+    setCurrentUser(user);
+    setAuthToken(token);
+    localStorage.setItem('authToken', token);
+    localStorage.setItem('user', JSON.stringify(user));
+  };
 
-  const livePatients = useMemo(
-    () => patients.map((patient) => getPatientState(patient, clock)).sort((left, right) => {
-      const leftBed = Number.parseInt(left.bed_number, 10)
-      const rightBed = Number.parseInt(right.bed_number, 10)
+  const handleLogout = () => {
+    setCurrentUser(null);
+    setAuthToken(null);
+    setShowRegisterPatient(false);
+    localStorage.removeItem('authToken');
+    localStorage.removeItem('user');
+  };
 
-      if (Number.isNaN(leftBed) || Number.isNaN(rightBed)) {
-        return String(left.bed_number).localeCompare(String(right.bed_number), undefined, { numeric: true })
-      }
-
-      return leftBed - rightBed
-    }),
-    [patients, clock],
-  )
-
-  const statusSummary = useMemo(() => {
-    return livePatients.reduce(
-      (summary, patient) => {
-        summary[patient.status] += 1
-        return summary
-      },
-      { green: 0, yellow: 0, red: 0 },
-    )
-  }, [livePatients])
-
-  useEffect(() => {
-    livePatients.forEach((patient) => {
-      const previousStatus = previousStatusRef.current.get(patient.id)
-      const alertKey = `${patient.id}:${patient.next_turn_due ?? 'none'}`
-
-      if (previousStatus !== undefined && previousStatus !== 'red' && patient.status === 'red' && !alertQueueRef.current.has(alertKey)) {
-        alertQueueRef.current.add(alertKey)
-        const message = `Attention, Patient in Bed ${patient.bed_number} is overdue for a turn`
-
-        if ('speechSynthesis' in window) {
-          window.speechSynthesis.cancel()
-          const utterance = new SpeechSynthesisUtterance(message)
-          utterance.rate = 1
-          utterance.pitch = 1
-          utterance.volume = 1
-          window.speechSynthesis.speak(utterance)
-        }
-
-        setNotice({ type: 'danger', message })
-      }
-
-      previousStatusRef.current.set(patient.id, patient.status)
-
-      if (patient.status !== 'red') {
-        alertQueueRef.current.delete(alertKey)
-      }
-    })
-  }, [livePatients])
-
-  async function refreshPatients() {
-    try {
-      const response = await fetch(`${API_BASE_URL}/patients.php`, {
-        headers: { Accept: 'application/json' },
-      })
-      const payload = await response.json()
-
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.message || 'Unable to refresh the ward dashboard.')
-      }
-
-      setPatients(payload.data ?? [])
-      setLastUpdated(payload.generated_at ?? new Date().toISOString())
-      setError('')
-    } catch (refreshError) {
-      setError(refreshError instanceof Error ? refreshError.message : 'Unable to refresh the ward dashboard.')
-    }
-  }
-
-  async function confirmTurn(patientId) {
-    setSavingId(patientId)
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/confirm_turn.php`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ id: patientId }),
-      })
-
-      const payload = await response.json()
-
-      if (!response.ok || !payload.ok) {
-        throw new Error(payload.message || 'Unable to confirm the turn.')
-      }
-
-      setPatients((current) => current.map((patient) => (patient.id === patientId ? payload.patient : patient)))
-      setLastUpdated(new Date().toISOString())
-      setNotice({ type: 'success', message: `Turn confirmed for Bed ${payload.patient.bed_number}. Next turn scheduled in ${getRiskIntervalMinutes(payload.patient.risk_level)} minutes.` })
-      setError('')
-    } catch (confirmError) {
-      setNotice({ type: 'danger', message: confirmError instanceof Error ? confirmError.message : 'Unable to confirm the turn.' })
-    } finally {
-      setSavingId(null)
-    }
-  }
-
-  const cards = livePatients.map((patient, index) => {
-    const styles = STATUS_STYLES[patient.status]
-    const isSaving = savingId === patient.id
-
+  if (loading) {
     return (
-      <article
-        key={patient.id}
-        className={`safe-turn-card relative overflow-hidden rounded-[28px] border p-5 shadow-[0_18px_70px_rgba(2,6,23,0.55)] backdrop-blur ${styles.accent} ${styles.ring} ${patient.status === 'green' ? 'safe-turn-glow-green' : ''} ${patient.status === 'red' ? 'ring-2' : ''}`}
-        style={{ animationDelay: `${Math.min(index, 12) * 50}ms` }}
-      >
-        <div className={`absolute inset-x-0 top-0 h-1 ${styles.bar}`} />
+      <div className="min-h-screen safe-turn-shell bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 flex items-center justify-center px-4">
+        <p className="text-slate-300 text-base sm:text-lg text-center">Loading...</p>
+      </div>
+    );
+  }
 
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <div className="text-xs uppercase tracking-[0.3em] text-slate-400">Bed {patient.bed_number}</div>
-            <h2 className="mt-2 text-2xl font-semibold text-slate-50">{patient.patient_name}</h2>
-          </div>
+  if (!authToken || !currentUser) {
+    return <Auth onLoginSuccess={handleLoginSuccess} />;
+  }
 
-          <div className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-[0.2em] ${styles.chip}`}>
-            {patient.statusLabel}
-          </div>
-        </div>
-
-        <div className="mt-5 grid gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-white/8 bg-slate-950/50 p-4">
-            <div className="text-xs uppercase tracking-[0.24em] text-slate-400">Time Remaining</div>
-            <div className="mt-2 text-4xl font-semibold tracking-[0.18em] text-slate-50 tabular-nums">
-              {patient.timeRemainingLabel}
-            </div>
-            <div className="mt-2 text-sm text-slate-300">
-              {patient.status === 'red'
-                ? `Overdue by ${formatDurationFromSeconds(patient.overdueBySeconds)}`
-                : `${patient.minutesRemaining ?? '--'} min until next turn`}
-            </div>
-          </div>
-
-          <div className="grid gap-3 rounded-2xl border border-white/8 bg-slate-950/50 p-4 text-sm text-slate-200">
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-slate-400">Risk level</span>
-              <span className="font-semibold text-slate-50">{patient.risk_level}</span>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-slate-400">Last turn</span>
-              <span className="font-semibold text-slate-50">{formatClock(patient.last_turn_time)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-slate-400">Next due</span>
-              <span className="font-semibold text-slate-50">{formatClock(patient.next_turn_due)}</span>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <span className="text-slate-400">Turn interval</span>
-              <span className="font-semibold text-slate-50">{getRiskIntervalMinutes(patient.risk_level)} min</span>
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => confirmTurn(patient.id)}
-          disabled={isSaving}
-          className="mt-5 flex w-full items-center justify-center gap-3 rounded-2xl border border-white/10 bg-slate-50 px-4 py-4 text-lg font-semibold text-slate-950 transition hover:-translate-y-0.5 hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {isSaving ? 'Confirming...' : 'Confirm Turn'}
-        </button>
-      </article>
-    )
-  })
+  if (currentUser.role === 'admin') {
+    return <AdminDashboard user={currentUser} token={authToken} onLogout={handleLogout} />;
+  }
 
   return (
-    <div className="safe-turn-shell text-slate-50">
-      <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
-        <header className="rounded-[32px] border border-white/10 bg-slate-950/70 p-5 shadow-[0_24px_90px_rgba(2,6,23,0.55)] backdrop-blur sm:p-6">
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
-            <div className="max-w-3xl">
-              <div className="inline-flex items-center rounded-full border border-white/10 bg-white/5 px-4 py-1 text-xs font-semibold uppercase tracking-[0.35em] text-slate-300">
-                SafeTurn Hospital Workflow
-              </div>
-              <h1 className="mt-4 text-4xl font-semibold tracking-tight text-slate-50 sm:text-5xl lg:text-6xl">
-                High-visibility turn management for bedside teams.
-              </h1>
-              <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-300 sm:text-base">
-                Live patient cards update every 30 seconds, keep countdowns visible from a distance, and trigger an audible alert when a bed becomes overdue.
-              </p>
-            </div>
+    <>
+      <PatientDashboard
+        user={currentUser}
+        token={authToken}
+        onLogout={handleLogout}
+        onShowRegisterPatient={() => setShowRegisterPatient(true)}
+      />
 
-            <div className="grid gap-3 sm:grid-cols-3 xl:min-w-[24rem]">
-              <div className="rounded-2xl border border-[#22c55e]/35 bg-[#22c55e]/10 p-4">
-                <div className="text-xs uppercase tracking-[0.28em] text-[#bbf7d0]">Green</div>
-                <div className="mt-2 text-3xl font-semibold tabular-nums text-white">{statusSummary.green}</div>
-                <div className="mt-1 text-sm text-slate-200">Recently turned</div>
-              </div>
-              <div className="rounded-2xl border border-[#f59e0b]/35 bg-[#f59e0b]/10 p-4">
-                <div className="text-xs uppercase tracking-[0.28em] text-[#fde68a]">Amber</div>
-                <div className="mt-2 text-3xl font-semibold tabular-nums text-white">{statusSummary.yellow}</div>
-                <div className="mt-1 text-sm text-slate-200">Due soon</div>
-              </div>
-              <div className="rounded-2xl border border-[#ef4444]/35 bg-[#ef4444]/10 p-4">
-                <div className="text-xs uppercase tracking-[0.28em] text-[#fecaca]">Red</div>
-                <div className="mt-2 text-3xl font-semibold tabular-nums text-white">{statusSummary.red}</div>
-                <div className="mt-1 text-sm text-slate-200">Overdue</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
-              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">Refresh every 30 seconds</span>
-              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">Live countdown: {new Date(clock).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}</span>
-              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">Last sync: {lastUpdated ? formatClock(lastUpdated) : 'Waiting...'}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={refreshPatients}
-              className="inline-flex items-center justify-center rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm font-semibold text-slate-100 transition hover:bg-white/10"
-            >
-              Refresh now
-            </button>
-          </div>
-        </header>
-
-        <main className="mt-5 flex-1">
-          {error ? (
-            <div className="mb-5 rounded-2xl border border-[#ef4444]/35 bg-[#ef4444]/10 px-4 py-3 text-sm text-[#fecaca]">
-              {error}
-            </div>
-          ) : null}
-
-          {notice ? (
-            <div className={`mb-5 rounded-2xl border px-4 py-3 text-sm ${notice.type === 'success' ? 'border-[#22c55e]/35 bg-[#22c55e]/10 text-[#dcfce7]' : 'border-[#ef4444]/35 bg-[#ef4444]/10 text-[#fecaca]'}`}>
-              {notice.message}
-            </div>
-          ) : null}
-
-          {loading ? (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, index) => (
-                <div key={index} className="h-80 animate-pulse rounded-[28px] border border-white/10 bg-white/5" />
-              ))}
-            </div>
-          ) : livePatients.length === 0 ? (
-            <div className="rounded-[28px] border border-white/10 bg-slate-950/70 p-10 text-center text-slate-300">
-              No patients are configured yet. Add rows to the patients table to begin tracking turns.
-            </div>
-          ) : (
-            <div className="safe-turn-scrollbar grid gap-4 md:grid-cols-2 xl:grid-cols-3">{cards}</div>
-          )}
-        </main>
-
-        <footer className="mt-6 flex flex-col gap-2 border-t border-white/10 py-4 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
-          <span>Designed for large-screen nurse stations and bedside mobile use.</span>
-          <span>Colors: green, amber, red for immediate turn priority recognition.</span>
-        </footer>
-      </div>
-    </div>
-  )
+      {showRegisterPatient ? (
+        <PatientRegistration
+          token={authToken}
+          onClose={() => setShowRegisterPatient(false)}
+          onSuccess={() => setShowRegisterPatient(false)}
+        />
+      ) : null}
+    </>
+  );
 }

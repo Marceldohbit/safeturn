@@ -122,6 +122,28 @@ function safeTurnRequestBody(): array
     return $_POST;
 }
 
+function safeTurnBearerToken(): string
+{
+    $authorizationHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+
+    if ($authorizationHeader === '' && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        if (is_array($headers)) {
+            $authorizationHeader = $headers['Authorization'] ?? $headers['authorization'] ?? '';
+        }
+    }
+
+    if ($authorizationHeader === '') {
+        $authorizationHeader = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    }
+
+    if (stripos($authorizationHeader, 'Bearer ') === 0) {
+        return trim(substr($authorizationHeader, 7));
+    }
+
+    return trim($authorizationHeader);
+}
+
 function safeTurnFormatTimestamp(?string $value): ?string
 {
     if ($value === null || $value === '') {
@@ -137,6 +159,19 @@ function safeTurnRiskInterval(string $riskLevel): int
     $config = safeTurnConfig();
 
     return $config['risk_intervals'][$riskLevel] ?? 180;
+}
+
+function safeTurnPatientInterval(array $patient): int
+{
+    $customInterval = isset($patient['custom_turn_interval_minutes'])
+        ? (int) $patient['custom_turn_interval_minutes']
+        : 0;
+
+    if ($customInterval > 0) {
+        return $customInterval;
+    }
+
+    return safeTurnRiskInterval((string) ($patient['risk_level'] ?? 'Medium'));
 }
 
 function safeTurnPatientState(array $patient, DateTimeImmutable $now): array
@@ -158,9 +193,10 @@ function safeTurnPatientState(array $patient, DateTimeImmutable $now): array
         'bed_number' => (string) $patient['bed_number'],
         'patient_name' => (string) $patient['patient_name'],
         'risk_level' => (string) $patient['risk_level'],
+        'custom_turn_interval_minutes' => isset($patient['custom_turn_interval_minutes']) ? (int) $patient['custom_turn_interval_minutes'] : null,
         'last_turn_time' => $lastTurnTime,
         'next_turn_due' => $nextTurnDue,
-        'turn_interval_minutes' => safeTurnRiskInterval((string) $patient['risk_level']),
+        'turn_interval_minutes' => safeTurnPatientInterval($patient),
         'status' => $status,
         'time_remaining_seconds' => $secondsRemaining,
         'is_overdue' => $status === 'red',
